@@ -51,18 +51,24 @@ textarea{min-height:140px}
 label.chk{display:flex;gap:8px;align-items:flex-start;font-size:13.5px;line-height:1.5}
 #toast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:#333;color:#fff;border-radius:10px;padding:10px 14px;font-size:14px;z-index:40;max-width:88vw;text-align:center}
 #toast[hidden]{display:none}
+.btn[aria-pressed=true]{background:#1f2e2f;border-color:#1f2e2f;color:#fff}
+.seg{display:flex;gap:2px;background:#efeeec;padding:3px;border-radius:8px}.seg button{flex:1;border:0;background:transparent;border-radius:6px;padding:8px 4px;font-size:14px;min-height:38px}.seg button[aria-pressed=true]{background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.15);font-weight:700}
+.num{background:#111;color:#fff;border-radius:50%;width:22px;height:22px;line-height:22px;text-align:center;font-size:12px;font-weight:700;border:2px solid #fff;margin-bottom:42px}
+.field{display:flex;flex-direction:column;gap:4px}.field label{font-size:12.5px;color:var(--muted)}
 .bar{height:8px;background:var(--soft);border-radius:4px;overflow:hidden}.bar>i{display:block;height:100%;background:var(--accent);width:0}
+#rinfo{position:absolute;left:10px;top:10px;background:rgba(255,255,255,.95);border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-size:13px;z-index:3;box-shadow:0 1px 4px rgba(0,0,0,.2)}#rinfo[hidden]{display:none}details summary{cursor:pointer;padding:6px 0;font-weight:600}.st{padding:7px 0;border-top:1px solid var(--line);font-size:14px;display:flex;justify-content:space-between;gap:8px}
 a.btn{text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
 </style>
 </head>
 <body>
 <div class="top">
-  <div class="r1"><h1>검사지도</h1><button class="btn primary" data-act="add">+ 추가</button><button class="btn" data-act="today">오늘 <b id="tn">0</b></button><button class="btn" data-act="menu">관리</button></div>
+  <div class="r1"><h1>검사지도 <small style="font-weight:400;color:var(--muted);font-size:12px">v5</small></h1><button class="btn primary" data-act="add">+ 추가</button><button class="btn" data-act="today">오늘 <b id="tn">0</b></button><button class="btn" data-act="menu">관리</button></div>
   <div class="chips" id="chips"></div>
-  <div class="sr"><input type="text" id="q" placeholder="업소명 또는 도로명 검색" autocomplete="off"><button class="btn" data-act="find">검색</button></div>
+  <div class="chips" id="dchips"></div>
+  <div class="sr"><input type="text" id="q" placeholder="업소명·도로명·새 주소 검색" autocomplete="off"><button class="btn" data-act="find">검색</button></div>
 </div>
-<div id="mapw"><div id="map"></div><div id="msg">지도를 불러오는 중입니다…</div><div id="cnt" hidden></div>
-  <div class="fab"><button class="btn" data-act="me" aria-label="내 위치">내 위치</button><button class="btn" data-act="fit" aria-label="전체 보기">전체</button></div></div>
+<div id="mapw"><div id="map"></div><div id="msg">지도를 불러오는 중입니다…</div><div id="cnt" hidden></div><div id="rinfo" hidden></div>
+  <div class="fab"><button class="btn sm bad" id="bRt" data-act="rtClear" hidden>경로 지우기</button><button class="btn sm" id="bSky" data-act="sky" aria-pressed="false">위성</button><button class="btn sm" id="bTr" data-act="traffic" aria-pressed="false">교통</button><button class="btn sm" id="bCad" data-act="cad" aria-pressed="false">지적</button><button class="btn" data-act="me" aria-label="내 위치">내 위치</button><button class="btn" data-act="fit" aria-label="전체 보기">전체</button></div></div>
 <div id="sheetw" hidden><div id="sheet"></div></div>
 <div id="toast" hidden></div>
 <script>
@@ -76,7 +82,8 @@ var CATS={LPG:{n:'LPG사용시설',s:'LPG',c:'#1a6fc4'},HP:{n:'특정고압가�
 var CKEYS=['LPG','HP','SALE','SG','FIN'];
 var LSKEY='geomsa-map-v1';
 /* ===== 상태 ===== */
-var places=[], today=[], hidden={}, persist=false, me=null, kmap=null, clusterer=null, geocoder=null, psvc=null, ready=false, markers={}, meMarker=null;
+var places=[], today=[], hidden={}, persist=false, me=null, kmap=null, clusterer=null, geocoder=null, psvc=null, ready=false, markers={}, meMarker=null, tempMk=null, dongSel='', dBusy=false, rtLine=null, rtInfo=null, numOv=[], line=null, addTab='paste', xlsxRows=null, prePos=null;
+var APP_URL='https://claude.ai/artifact/PF3E6mjXSa8oWGfLZnK66u';
 var $=function(s){return document.querySelector(s)};
 function esc(t){return String(t==null?'':t).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function toast(m){var t=$('#toast'); t.textContent=m; t.hidden=false; clearTimeout(toast.t); toast.t=setTimeout(function(){t.hidden=true},2600)}
@@ -120,6 +127,7 @@ function initMap(){
   kmap=new kakao.maps.Map($('#map'),{center:new kakao.maps.LatLng(CENTER.lat,CENTER.lng),level:8});
   clusterer=new kakao.maps.MarkerClusterer({map:kmap,averageCenter:true,minLevel:6,disableClickZoom:false});
   geocoder=new kakao.maps.services.Geocoder(); psvc=new kakao.maps.services.Places();
+  kakao.maps.event.addListener(kmap,'click',function(e){var ll=e&&e.latLng; if(ll) dropPin(ll.getLat(),ll.getLng())});
   ready=true; showMsg(''); redraw(true);
 }
 /* ===== 핀 ===== */
@@ -131,7 +139,8 @@ function pinImg(cat,on){
   var img=new kakao.maps.MarkerImage('data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg),new kakao.maps.Size(28,38),{offset:new kakao.maps.Point(14,38)});
   imgCache[k]=img; return img;
 }
-function visible(p){return !p.v&&!hidden[p.cat]}
+function dongOf(p){return p.dong||'미확인'}
+function visible(p){return !p.v&&!hidden[p.cat]&&(!dongSel||dongOf(p)===dongSel)}
 function redraw(fit){
   if(!ready) return;
   clusterer.clear(); markers={};
@@ -142,10 +151,17 @@ function redraw(fit){
     markers[p.id]=mk; ms.push(mk);
   });
   clusterer.addMarkers(ms);
+  drawRoute();
   $('#tn').textContent=today.length;
   var cnt=$('#cnt'); cnt.hidden=!places.length; cnt.textContent='표시 '+list.length+' / 전체 미방문 '+places.filter(function(p){return !p.v}).length;
-  chips();
+  chips(); dchips();
   if(fit&&list.length) fitList(list);
+}
+function drawRoute(){
+  numOv.forEach(function(o){o.setMap(null)}); numOv=[]; if(line){line.setMap(null); line=null}
+  var arr=today.map(byId).filter(function(p){return p&&visible(p)}); if(!arr.length) return;
+  arr.forEach(function(p,i){var o=new kakao.maps.CustomOverlay({position:new kakao.maps.LatLng(p.lat,p.lng),content:'<div class="num">'+(i+1)+'</div>',yAnchor:1,zIndex:5}); o.setMap(kmap); numOv.push(o)});
+  if(arr.length>1){line=new kakao.maps.Polyline({path:arr.map(function(p){return new kakao.maps.LatLng(p.lat,p.lng)}),strokeWeight:4,strokeColor:'#111',strokeOpacity:.65,strokeStyle:'shortdash'}); line.setMap(kmap)}
 }
 function fitList(list){
   if(!ready||!list.length) return;
@@ -154,6 +170,20 @@ function fitList(list){
 function chips(){
   var n={}; places.forEach(function(p){if(!p.v) n[p.cat]=(n[p.cat]||0)+1});
   $('#chips').innerHTML=CKEYS.filter(function(k){return n[k]||!places.length}).map(function(k){return '<button class="chip" data-act="chip" data-k="'+k+'" aria-pressed="'+(!hidden[k])+'"><i style="background:'+CATS[k].c+'"></i>'+CATS[k].s+' '+(n[k]||0)+'</button>'}).join('');
+}
+function dongCounts(){var n={}; places.forEach(function(p){if(!p.v) n[dongOf(p)]=(n[dongOf(p)]||0)+1}); return n}
+function dongKeys(n){return Object.keys(n).sort(function(a,b){return n[b]-n[a]||(a<b?-1:1)})}
+function dchips(){
+  var n=dongCounts(), ks=dongKeys(n), el=$('#dchips'); if(!ks.length){el.innerHTML=''; return}
+  el.innerHTML='<button class="chip" data-act="dchip" data-d="" aria-pressed="'+(!dongSel)+'">전체 동네</button>'+ks.map(function(k){return '<button class="chip" data-act="dchip" data-d="'+esc(k)+'" aria-pressed="'+(dongSel===k)+'">'+esc(k)+' '+n[k]+'</button>'}).join('');
+}
+function fillDongs(){
+  if(!ready||dBusy) return; var todo=places.filter(function(p){return !p.dong&&!p.dt}); if(!todo.length) return;
+  dBusy=true; var i=0, active=0, fin=0, CONC=4;
+  function step(){
+    while(active<CONC&&i<todo.length){(function(p){active++; regionOf(p.lat,p.lng,function(n){p.dong=n||''; p.dt=1; active--; fin++; if(fin%25===0||fin===todo.length){var e=$('#dgp'); if(e) e.textContent='동네 확인 '+fin+' / '+todo.length; dchips()} if(fin===todo.length){dBusy=false; save(); redraw(false); toast('동네 확인 완료')} else step()})})(todo[i++])}
+  }
+  toast('동네 확인 시작 ('+todo.length+'곳)'); step();
 }
 /* ===== 위치 변환 ===== */
 function inBox(la,ln){return la>=BOX.la1&&la<=BOX.la2&&ln>=BOX.ln1&&ln<=BOX.ln2}
@@ -184,14 +214,32 @@ function geocodeAll(items,mode,prog,done){
   next();
 }
 /* ===== 추가(붙여넣기) ===== */
+function addTabs(){return '<div class="seg">'+[['paste','붙여넣기'],['file','엑셀 파일'],['one','한 건 입력']].map(function(t){return '<button data-act="addTab" data-t="'+t[0]+'" aria-pressed="'+(addTab===t[0])+'">'+t[1]+'</button>'}).join('')+'</div>'}
+function modeBox(){return '<div class="note"><b>카카오로 전송되는 내용</b><br><label class="chk"><input type="radio" name="aMode" value="exact" checked> <span><b>번지 포함 주소</b> (핀이 건물 위치에 정확히 찍힘). 업소명은 보내지 않습니다.</span></label><label class="chk" style="margin-top:6px"><input type="radio" name="aMode" value="road"> <span><b>도로명까지만</b> (같은 도로의 업소가 한 지점에 겹침). 번지는 보내지 않습니다.</span></label></div>'}
+function catSel(def){return '<select id="aCat">'+CKEYS.map(function(k){return '<option value="'+k+'"'+(k===def?' selected':'')+'>'+CATS[k].n+(k==='LPG'||k==='HP'||k==='SALE'?' (정기)':'')+'</option>'}).join('')+'</select>'}
 function sheetAdd(){
-  sheet('<h2>업소 추가</h2><p class="muted small" style="margin:0">엑셀에서 “업소명, 주소” 열을 복사해 붙여넣거나 한 줄에 “업소명 : 주소”로 입력합니다. 세 번째 열에 구분(LPG, 특정고압, 일반판매, 시공감리, 완성검사)이 있으면 자동 적용됩니다.</p>'
-   +'<select id="aCat">'+CKEYS.map(function(k){return '<option value="'+k+'">'+CATS[k].n+(k==='LPG'||k==='HP'||k==='SALE'?' (정기)':'')+'</option>'}).join('')+'</select>'
-   +'<textarea id="aTa" placeholder="디엑스 : 광양시 태인4길 20&#10;대중OO : 광장1길 21"></textarea>'
-   +'<div class="note"><b>카카오로 전송되는 내용</b><br><label class="chk"><input type="radio" name="aMode" value="exact" checked> <span><b>번지 포함 주소</b> (핀이 건물 위치에 정확히 찍힘). 업소명은 보내지 않습니다.</span></label><label class="chk" style="margin-top:6px"><input type="radio" name="aMode" value="road"> <span><b>도로명까지만</b> (같은 도로의 업소가 한 지점에 겹침). 번지는 보내지 않습니다.</span></label></div>'
-   +'<label class="chk"><input type="checkbox" id="aMask" checked> <span>개인 이름이 들어간 업소명은 성만 남기고 가려서 표시 (김OO 주택)</span></label>'
-   +'<div id="aPv" class="note">입력 대기</div><div class="bar" id="aBar" hidden><i></i></div>'
-   +'<button class="btn" data-act="aSample">예시 4건 채우기</button><button class="btn primary" id="aGo" data-act="aGo">위치 찾아 지도에 표시</button><button class="btn" data-act="close">닫기</button>');
+  var h='<h2>업소 추가</h2>'+addTabs();
+  if(addTab==='paste'){
+    h+='<p class="muted small" style="margin:0">엑셀에서 “업소명, 주소” 열을 복사해 붙여넣거나 한 줄에 “업소명 : 주소”로 입력합니다. 세 번째 열에 구분(LPG, 특정고압, 일반판매, 시공감리, 완성검사)이 있으면 자동 적용됩니다.</p>'
+     +catSel('LPG')+'<textarea id="aTa" placeholder="디엑스 : 광양시 태인4길 20&#10;대중OO : 광장1길 21">'+esc(window.__aTxt||'')+'</textarea>'
+     +modeBox()+'<label class="chk"><input type="checkbox" id="aMask" checked> <span>개인 이름이 들어간 업소명은 성만 남기고 가려서 표시 (김OO 주택)</span></label>'
+     +'<div id="aPv" class="note">입력 대기</div><div class="bar" id="aBar" hidden><i></i></div>'
+     +'<button class="btn" data-act="aSample">예시 4건 채우기</button><button class="btn primary" id="aGo" data-act="aGo">위치 찾아 지도에 표시</button>';
+  } else if(addTab==='file'){
+    h+='<p class="muted small" style="margin:0">엑셀(.xlsx) 또는 CSV 파일을 고르면 이 기기 안에서만 읽습니다. 파일은 어디에도 올라가지 않습니다. 읽은 뒤 어느 열이 업소명·주소·구분인지 지정하면 “붙여넣기” 화면에 채워 줍니다.</p>'
+     +'<input type="file" id="xFile" accept=".xlsx,.xls,.csv"><div id="xMap"></div>';
+  } else {
+    h+='<p class="muted small" style="margin:0">완성검사·시공감리처럼 신청이 들어올 때마다 한 건씩 직접 등록합니다.</p>'
+     +'<div class="field"><label for="aCat">구분</label>'+catSel('FIN')+'</div>'
+     +'<div class="field"><label for="oName">업소명</label><input type="text" id="oName" autocomplete="off"></div>'
+     +'<div class="field"><label for="oAddr">주소 (도로명 + 번지)</label><input type="text" id="oAddr" placeholder="예: 광양시 태인4길 20" autocomplete="off" value="'+esc(prePos&&prePos.addr||'')+'"></div>'
+     +'<div class="field"><label for="oMemo">메모 (선택)</label><textarea id="oMemo" style="min-height:70px"></textarea></div>'
+     +modeBox()+'<label class="chk"><input type="checkbox" id="aMask" checked> <span>개인 이름이 들어간 업소명은 성만 남기고 가려서 표시</span></label>'
+     +'<label class="chk"><input type="checkbox" id="oToday" checked> <span>오늘 갈 곳에 바로 추가</span></label><div id="aPv" class="note" hidden></div><div class="bar" id="aBar" hidden><i></i></div>'
+     +'<button class="btn primary" id="aGo" data-act="oGo">등록</button>';
+  }
+  sheet(h+'<button class="btn" data-act="close">닫기</button>');
+  if(addTab==='paste') aPreview();
 }
 function aPreview(){
   var ta=$('#aTa'), pv=$('#aPv'); if(!ta||!pv) return;
@@ -218,8 +266,162 @@ function aGo(){
     var msg='<h2>등록 결과</h2><div class="note"><b>'+okc+'건 지도에 표시</b>'+(appr?'<br>번지로 찾지 못해 도로 위치로 표시한 건 '+appr+'건':'')+(fail.length?'<br><span style="color:var(--danger)">위치를 찾지 못한 건 '+fail.length+'건</span>':'')+'</div>'
       +(fail.length?'<div class="small muted">찾지 못한 업소(주소 확인 바랍니다)</div><div class="note" style="max-height:30vh;overflow:auto">'+fail.slice(0,50).map(esc).join('<br>')+(fail.length>50?'<br>…':'')+'</div>':'')
       +'<button class="btn primary" data-act="close">확인</button>';
-    sheet(msg);
+    sheet(msg); fillDongs();
   });
+}
+
+/* ===== 한 건 입력 ===== */
+function oGo(){
+  if(busy) return; if(!ready){toast('지도가 아직 준비되지 않았습니다'); return}
+  var nm=$('#oName').value.trim(), ad=$('#oAddr').value.trim(), mk=$('#aMask').checked, cat=$('#aCat').value, mode=document.querySelector('input[name=aMode]:checked').value;
+  if(!nm){toast('업소명을 입력 바랍니다'); return}
+  var pos=prePos&&prePos.lat?prePos:null, r=ad?parseLine(nm+' : '+ad):null;
+  if(!pos&&(!r||r.bad)){toast('주소를 도로명과 번지로 입력 바랍니다 (예: 태인4길 20)'); return}
+  var name=mk?maskName(nm):nm, road=r&&!r.bad?r.road:(prePos&&prePos.road)||'';
+  function finish(g,approx){
+    if(!g){toast('위치를 찾지 못했습니다. 주소를 확인 바랍니다'); busy=false; $('#aGo').disabled=false; return}
+    var id='m'+Date.now().toString(36), p={id:id,name:name,road:road,cat:cat,lat:g.lat,lng:g.lng,approx:!!approx,v:false,memo:$('#oMemo').value.trim()};
+    places.push(p); if($('#oToday').checked) today.push(id);
+    prePos=null; busy=false; save(); redraw(false); if(ready) {kmap.setCenter(new kakao.maps.LatLng(p.lat,p.lng)); kmap.setLevel(4)} sheetPlace(id); toast('등록했습니다');
+  }
+  busy=true; $('#aGo').disabled=true;
+  if(pos){finish({lat:pos.lat,lng:pos.lng},false); return}
+  var q=mode==='road'?roadOnly(r.full):r.full;
+  geocode(q,function(g){ if(!g&&mode!=='road') geocode(roadOnly(r.full),function(g2){finish(g2,true)}); else finish(g,false) });
+}
+/* ===== 엑셀 파일 ===== */
+function loadXlsx(cb){
+  if(window.XLSX){cb(); return}
+  var s=document.createElement('script'); s.src='https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'; s.onload=cb; s.onerror=function(){toast('엑셀 읽기 도구를 불러오지 못했습니다. 붙여넣기를 이용해 주세요')}; document.head.appendChild(s);
+}
+function readFile(f){
+  var rd=new FileReader();
+  rd.onload=function(){
+    loadXlsx(function(){
+      try{
+        var wb=XLSX.read(new Uint8Array(rd.result),{type:'array'}), ws=wb.Sheets[wb.SheetNames[0]], rows=XLSX.utils.sheet_to_json(ws,{header:1,defval:''}).filter(function(r){return r.some(function(c){return String(c).trim()})});
+        if(!rows.length){toast('내용이 없는 파일입니다'); return}
+        xlsxRows=rows; xMapUI();
+      }catch(e){toast('파일을 읽을 수 없습니다')}
+    });
+  };
+  rd.readAsArrayBuffer(f);
+}
+function xMapUI(){
+  var rows=xlsxRows, head=rows[0].map(function(c){return String(c).trim()}), n=head.length;
+  function guess(re){for(var i=0;i<n;i++) if(re.test(head[i])) return i; return -1}
+  var gn=guess(/업소|상호|시설|사업장|업체|명칭|이름/), ga=guess(/주소|소재지|위치/), gc=guess(/구분|종류|업종|유형|검사/);
+  var hasHead=gn>=0||ga>=0;
+  function opts(sel,none){var o=none?'<option value="-1">(없음)</option>':''; for(var i=0;i<n;i++) o+='<option value="'+i+'"'+(i===sel?' selected':'')+'>'+(i+1)+'열'+(head[i]?' · '+esc(head[i].slice(0,12)):'')+'</option>'; return o}
+  $('#xMap').innerHTML='<div class="note"><b>'+rows.length+'행</b>을 읽었습니다. 아래 미리보기에서 열을 확인한 뒤 지정하세요.<br><span class="muted small">'+rows.slice(0,3).map(function(r){return esc(r.slice(0,4).map(function(c){return String(c).slice(0,14)}).join(' | '))}).join('<br>')+'</span></div>'
+   +'<label class="chk"><input type="checkbox" id="xHead"'+(hasHead?' checked':'')+'> <span>첫 행은 제목 행이므로 제외</span></label>'
+   +'<div class="field"><label for="xN">업소명 열</label><select id="xN">'+opts(gn>=0?gn:0,false)+'</select></div>'
+   +'<div class="field"><label for="xA">주소 열</label><select id="xA">'+opts(ga>=0?ga:Math.min(1,n-1),false)+'</select></div>'
+   +'<div class="field"><label for="xC">구분 열 (없으면 붙여넣기 화면에서 한 번에 지정)</label><select id="xC">'+opts(gc,true)+'</select></div>'
+   +'<button class="btn primary" data-act="xApply">이 열로 붙여넣기 화면에 채우기</button>';
+}
+function xApply(){
+  var rows=xlsxRows.slice($('#xHead').checked?1:0), ni=+$('#xN').value, ai=+$('#xA').value, ci=+$('#xC').value;
+  var lines=rows.map(function(r){var n=String(r[ni]==null?'':r[ni]).trim(), a=String(r[ai]==null?'':r[ai]).trim(); if(!n||!a) return ''; var c=ci>=0?String(r[ci]==null?'':r[ci]).trim():''; return n+'\t'+a+(c?'\t'+c:'')}).filter(Boolean);
+  window.__aTxt=lines.join('\n'); xlsxRows=null; addTab='paste'; sheetAdd(); toast(lines.length+'줄을 채웠습니다');
+}
+/* ===== 검색 · 동네 이름 ===== */
+function regionOf(lat,lng,cb){
+  if(!ready||!geocoder.coord2RegionCode){cb(''); return}
+  geocoder.coord2RegionCode(lng,lat,function(res,st){
+    var nm=''; if(st===kakao.maps.services.Status.OK&&res&&res.length){var h=res.filter(function(r){return r.region_type==='H'})[0]||res[0]; nm=h.region_3depth_name||''}
+    cb(nm);
+  });
+}
+function addrOf(lat,lng,cb){
+  if(!ready||!geocoder.coord2Address){cb('',''); return}
+  geocoder.coord2Address(lng,lat,function(res,st){
+    var ad='',rd=''; if(st===kakao.maps.services.Status.OK&&res&&res.length){var r=res[0]; ad=(r.road_address&&r.road_address.address_name)||(r.address&&r.address.address_name)||''; rd=(r.road_address&&r.road_address.address_name)?roadOnly(r.road_address.address_name).replace(/^전라남도\s*광양시\s*|^전남\s*광양시\s*/,''):''}
+    cb(ad,rd);
+  });
+}
+function showTemp(lat,lng,label,addr,road){
+  if(!ready) return; var ll=new kakao.maps.LatLng(lat,lng);
+  if(tempMk) tempMk.setMap(null); tempMk=new kakao.maps.Marker({position:ll,map:kmap,zIndex:8}); kmap.setCenter(ll); if(kmap.getLevel&&kmap.getLevel()>4) kmap.setLevel(4);
+  window.__tmp={lat:lat,lng:lng,addr:addr||'',road:road||''};
+  var p={lat:lat,lng:lng};
+  sheet('<h2>'+esc(label)+'</h2><div class="muted small"><span id="tad">'+esc(addr||'주소 확인 중…')+'</span> · <span id="rg">동네 확인 중…</span></div>'+navLinks(p)
+    +'<button class="btn primary" data-act="regTemp">업소로 등록</button><button class="btn" data-act="close">닫기</button>');
+  regionOf(lat,lng,function(n){var e=$('#rg'); if(e) e.textContent=n||'동네 미확인'});
+  if(!addr||!road) addrOf(lat,lng,function(ad,rd){var t=window.__tmp; if(!t||t.lat!==lat) return; if(ad) t.addr=ad; if(rd) t.road=rd; var e=$('#tad'); if(e) e.textContent=ad||'주소 미확인'});
+}
+function dropPin(lat,lng){showTemp(lat,lng,'선택한 위치','','')}
+function remoteList(qs,cb){
+  var S=kakao.maps.services.Status, out=[], seen={}, n=qs.length*2, errs=0;
+  function add(x,nm,ad){var la=+x.y,ln=+x.x; var k=la.toFixed(5)+','+ln.toFixed(5); if(seen[k]) return; seen[k]=1; out.push({place_name:nm,addr:ad,x:ln,y:la})}
+  function fin(){if(--n===0){ out.sort(function(a,b){return hav({lat:CENTER.lat,lng:CENTER.lng},{lat:a.y,lng:a.x})-hav({lat:CENTER.lat,lng:CENTER.lng},{lat:b.y,lng:b.x})}); cb(out.slice(0,10),errs)}}
+  qs.forEach(function(q){
+    geocoder.addressSearch(q,function(res,st){if(st===S.OK) res.forEach(function(x){add(x,x.address_name||q,(x.road_address&&x.road_address.address_name)||'')}); else if(st===S.ERROR) errs++; fin()});
+    psvc.keywordSearch(q,function(r2,st2){if(st2===S.OK) r2.forEach(function(x){add(x,x.place_name,x.road_address_name||x.address_name||'')}); else if(st2===S.ERROR) errs++; fin()});
+  });
+}
+function remoteSearch(q,local){
+  if(!ready){toast('지도가 아직 준비되지 않았습니다'); return}
+  local=local||[]; var hasCity=/[가-힣]+(시|군|구)(\s|$)|광양/.test(q), qs=hasCity?[q]:['광양시 '+q,q];
+  sheet('<h2>검색 결과</h2>'+(local.length?'<div class="note"><b>내 업소 '+local.length+'곳</b></div>'+local.slice(0,8).map(function(p){return '<div class="li"><div class="n"><b>'+esc(p.name)+'</b>'+badge(p)+'<div class="muted small">'+esc(p.road)+' 근처'+(p.dong?' · '+esc(p.dong):'')+'</div></div><button class="btn sm" data-act="pg" data-id="'+p.id+'">보기</button></div>'}).join('')+(local.length>8?'<div class="small muted">…외 '+(local.length-8)+'곳 (지도에는 모두 표시)</div>':''):'')
+    +'<div class="note"><b>카카오맵 검색</b> <span id="kr">검색 중…</span></div><div id="kl"></div><button class="btn" data-act="close">닫기</button>');
+  remoteList(qs,function(list,errs){
+    window.__sr=list; var e=$('#kr'); if(e) e.textContent=list.length?list.length+'건':(errs?'검색 서비스 오류':'결과 없음');
+    if(!list.length&&errs){var kl0=$('#kl'); if(kl0) kl0.innerHTML='<div class="note" style="color:var(--danger)">카카오 검색 서비스에 연결되지 않았습니다. 카카오 개발자 사이트의 내 앱에서 <b>카카오맵 사용 설정이 ON</b>인지, 플랫폼에 이 사이트 주소가 등록되었는지 확인 바랍니다.</div>'}
+    if(!local.length&&list.length===1){var x=list[0]; showTemp(x.y,x.x,x.place_name,x.addr,''); return}
+    var kl=$('#kl'); if(kl) kl.innerHTML=list.map(function(x,i){return '<div class="li"><div class="n"><b>'+esc(x.place_name)+'</b><div class="muted small">'+esc(x.addr||'')+'</div></div><button class="btn sm" data-act="srGo" data-i="'+i+'">보기</button></div>'}).join('');
+  });
+}
+function toggleMap(kind){
+  if(!ready) return; var MT=kakao.maps.MapTypeId;
+  if(kind==='sky'){tg.sky=!tg.sky; kmap.setMapTypeId(tg.sky?MT.HYBRID:MT.ROADMAP); $('#bSky').setAttribute('aria-pressed',String(tg.sky))}
+  if(kind==='traffic'){tg.tr=!tg.tr; if(tg.tr) kmap.addOverlayMapTypeId(MT.TRAFFIC); else kmap.removeOverlayMapTypeId(MT.TRAFFIC); $('#bTr').setAttribute('aria-pressed',String(tg.tr))}
+  if(kind==='cad'){tg.cad=!tg.cad; if(tg.cad) kmap.addOverlayMapTypeId(MT.USE_DISTRICT); else kmap.removeOverlayMapTypeId(MT.USE_DISTRICT); $('#bCad').setAttribute('aria-pressed',String(tg.cad))}
+}
+var tg={sky:false,tr:false,cad:false};
+
+/* ===== 지도 안 길안내 (OSM 기반, 좌표만 전송) ===== */
+var MOD={left:'좌회전',right:'우회전','slight left':'약간 좌회전','slight right':'약간 우회전','sharp left':'급좌회전','sharp right':'급우회전',straight:'직진',uturn:'유턴'};
+function fmtD(m){return m<1000?Math.round(m/10)*10+'m':(m/1000).toFixed(1)+'km'}
+function fmtT(sec){var m=Math.max(1,Math.round(sec/60)); return m<60?m+'분':Math.floor(m/60)+'시간 '+(m%60)+'분'}
+function stepText(st){
+  var mv=st.maneuver||{}, t=mv.type, d=MOD[mv.modifier]||'', nm=st.name||'';
+  var x;
+  if(t==='depart') x='출발'; else if(t==='arrive') x='도착';
+  else if(t==='roundabout'||t==='rotary'||t==='roundabout turn') x='회전교차로'+(mv.exit?' '+mv.exit+'번째 출구':'');
+  else if(t==='merge') x='합류'; else if(t==='fork') x='갈림길 '+(d||'직진');
+  else if(t==='on ramp') x='진입로 '+d; else if(t==='off ramp') x='진출로 '+d;
+  else if(t==='end of road') x='도로 끝 '+(d||'');
+  else if(t==='continue'||t==='new name') x=d||'직진'; else x=d||'직진';
+  return x+(nm?' · '+nm:'');
+}
+function rtClear(){if(rtLine){rtLine.setMap(null); rtLine=null} rtInfo=null; $('#rinfo').hidden=true; $('#bRt').hidden=true}
+function rtGo(mode,la,ln){
+  if(!ready){toast('지도가 아직 준비되지 않았습니다'); return}
+  if(!me){toast('내 위치를 확인하는 중입니다'); locate(function(){if(me) rtGo(mode,la,ln)}); return}
+  var url='https://routing.openstreetmap.de/'+(mode==='walk'?'routed-foot':'routed-car')+'/route/v1/driving/'+me.lng+','+me.lat+';'+ln+','+la+'?overview=full&geometries=geojson&steps=true';
+  toast('경로를 찾는 중입니다…');
+  var to=new AbortController(), tm=setTimeout(function(){to.abort()},15000);
+  fetch(url,{signal:to.signal}).then(function(r){return r.json()}).then(function(j){
+    clearTimeout(tm); if(!j.routes||!j.routes.length){toast('경로를 찾지 못했습니다. 앱 길안내를 이용해 주세요'); return}
+    var rt=j.routes[0]; rtClear();
+    var path=rt.geometry.coordinates.map(function(c){return new kakao.maps.LatLng(c[1],c[0])});
+    rtLine=new kakao.maps.Polyline({path:path,strokeWeight:6,strokeColor:mode==='walk'?'#2e9e5b':'#1a6fc4',strokeOpacity:.85,strokeStyle:mode==='walk'?'shortdash':'solid'}); rtLine.setMap(kmap);
+    var bd=new kakao.maps.LatLngBounds(); path.forEach(function(q){bd.extend(q)}); kmap.setBounds(bd);
+    var steps=(rt.legs&&rt.legs[0]&&rt.legs[0].steps)||[];
+    rtInfo={mode:mode,la:la,ln:ln,dist:rt.distance,dur:rt.duration,steps:steps.map(function(st){return {t:stepText(st),d:st.distance}})};
+    $('#rinfo').textContent=(mode==='walk'?'도보 ':'자동차 ')+fmtD(rt.distance)+' · '+fmtT(rt.duration); $('#rinfo').hidden=false; $('#bRt').hidden=false;
+    sheetRoute();
+  }).catch(function(){clearTimeout(tm); toast('경로를 불러오지 못했습니다. 앱 길안내를 이용해 주세요')});
+}
+function sheetRoute(){
+  var r=rtInfo; if(!r) return; var p={lat:r.la,lng:r.ln};
+  sheet('<h2>'+(r.mode==='walk'?'도보':'자동차')+' '+fmtD(r.dist)+' · '+fmtT(r.dur)+'</h2>'
+   +'<div class="small muted">현재 위치에서 선택한 곳까지입니다. 시간은 실시간 교통을 반영하지 않은 예상값입니다.</div>'
+   +'<button class="btn primary" data-act="close">지도에서 경로 보기</button>'
+   +'<details><summary>안내 단계 '+r.steps.length+'개</summary>'+r.steps.map(function(x,i){return '<div class="st"><span>'+(i+1)+'. '+esc(x.t)+'</span><span class="muted">'+fmtD(x.d)+'</span></div>'}).join('')+'</details>'
+   +'<div class="small muted">앱으로 안내(음성 내비)</div><div class="grid2"><a class="btn" href="'+(r.mode==='walk'?kakaoWalk(p):kakaoTo(p))+'" target="_blank" rel="noopener">카카오맵 앱</a><a class="btn" href="'+(r.mode==='walk'?naverWalk(p):naverCar(p))+'" target="_blank" rel="noopener">네이버지도 앱</a></div>'
+   +'<div class="note small">경로 계산에는 출발·도착 좌표만 외부 길찾기 서버(OpenStreetMap)로 전송됩니다. 업소명·주소는 보내지 않습니다.</div>');
 }
 /* ===== 업소 시트 / 길찾기 ===== */
 function byId(id){for(var i=0;i<places.length;i++) if(places[i].id===id) return places[i]; return null}
@@ -227,14 +429,17 @@ function kakaoTo(p){return 'https://map.kakao.com/link/to/'+encodeURIComponent('
 function kakaoWalk(p){return me?'https://map.kakao.com/link/by/walk/'+encodeURIComponent('현위치')+','+me.lat+','+me.lng+'/'+encodeURIComponent('목적지')+','+p.lat+','+p.lng:kakaoTo(p)}
 function naverCar(p){return 'https://map.naver.com/p/directions/-/'+p.lng+','+p.lat+','+encodeURIComponent('목적지')+'/-/car'}
 function naverWalk(p){return 'https://map.naver.com/p/directions/-/'+p.lng+','+p.lat+','+encodeURIComponent('목적지')+'/-/walk'}
-function navLinks(p){return '<div class="grid2"><a class="btn" href="'+kakaoTo(p)+'" target="_blank" rel="noopener">카카오맵 자동차</a><a class="btn" href="'+naverCar(p)+'" target="_blank" rel="noopener">네이버지도 자동차</a><a class="btn" href="'+kakaoWalk(p)+'" target="_blank" rel="noopener">카카오맵 도보</a><a class="btn" href="'+naverWalk(p)+'" target="_blank" rel="noopener">네이버지도 도보</a></div>'}
+function navLinks(p){return '<div class="note"><b>지도 안에서 길안내</b> (경로·거리·시간·안내 단계)</div><div class="grid2"><button class="btn primary" data-act="rt" data-m="car" data-la="'+p.lat+'" data-ln="'+p.lng+'">자동차 길안내</button><button class="btn primary" data-act="rt" data-m="walk" data-la="'+p.lat+'" data-ln="'+p.lng+'">도보 길안내</button></div><div class="small muted">앱으로 안내(음성 내비)</div><div class="grid2"><a class="btn" href="'+kakaoTo(p)+'" target="_blank" rel="noopener">카카오맵 자동차</a><a class="btn" href="'+naverCar(p)+'" target="_blank" rel="noopener">네이버지도 자동차</a><a class="btn" href="'+kakaoWalk(p)+'" target="_blank" rel="noopener">카카오맵 도보</a><a class="btn" href="'+naverWalk(p)+'" target="_blank" rel="noopener">네이버지도 도보</a></div>'}
 function badge(p){return '<span class="badge" style="background:'+CATS[p.cat].c+'">'+CATS[p.cat].s+'</span>'}
 function sheetPlace(id){
   var p=byId(id); if(!p) return; var inT=today.indexOf(id)>=0;
   sheet('<h2>'+esc(p.name)+badge(p)+'</h2><div class="muted small">'+esc(p.road)+' 근처'+(p.approx?' · 도로 위치 기준(번지 미확인)':'')+'</div>'
+   +'<div class="muted small">동네: <span id="rg">'+esc(p.dong||'확인 중…')+'</span></div>'
    +'<button class="btn '+(inT?'':'primary')+'" data-act="tg" data-id="'+id+'">'+(inT?'오늘 목록에서 빼기':'오늘 갈 곳에 추가')+'</button>'
    +navLinks(p)
+   +'<div class="field"><label for="pMemo">메모</label><textarea id="pMemo" style="min-height:60px">'+esc(p.memo||'')+'</textarea></div><button class="btn sm" data-act="memoSave" data-id="'+id+'">메모 저장</button>'
    +'<button class="btn ok" data-act="visit" data-id="'+id+'">방문 완료 (지도에서 숨김)</button><button class="btn" data-act="close">닫기</button>');
+  if(!p.dong) regionOf(p.lat,p.lng,function(n){var e=$('#rg'); if(n){p.dong=n; save()} if(e) e.textContent=n||'미확인'}); 
 }
 /* ===== 오늘 목록 ===== */
 function hav(a,b){var R=6371,d=Math.PI/180,dl=(b.lat-a.lat)*d,dn=(b.lng-a.lng)*d,x=Math.sin(dl/2)*Math.sin(dl/2)+Math.cos(a.lat*d)*Math.cos(b.lat*d)*Math.sin(dn/2)*Math.sin(dn/2); return 2*R*Math.asin(Math.sqrt(x))}
@@ -247,15 +452,23 @@ function sortNear(){
   var guard=0; while(imp&&guard++<50){imp=false; for(var i=1;i<out.length-1;i++) for(var j=i+1;j<out.length;j++){var n=out.slice(0,i).concat(out.slice(i,j+1).reverse(),out.slice(j+1)); if(len(n)<len(out)-1e-9){out=n; imp=true}}}
   today=out.map(function(p){return p.id}); save();
 }
+function recBox(){
+  var n=dongCounts(), ks=dongKeys(n), cn={}; places.forEach(function(p){if(!p.v) cn[p.cat]=(cn[p.cat]||0)+1});
+  return '<div class="note"><b>오늘 갈 곳 자동 추천</b><br>조건에 맞는 미방문 업소 중 '+(me?'내 위치':'가운데 지점')+'에서 가까운 순으로 담고 동선까지 정리합니다.</div>'
+   +'<div class="grid2"><div class="field"><label for="rCat">구분</label><select id="rCat"><option value="">전체</option>'+CKEYS.filter(function(k){return cn[k]}).map(function(k){return '<option value="'+k+'">'+CATS[k].s+' '+cn[k]+'</option>'}).join('')+'</select></div>'
+   +'<div class="field"><label for="rDong">동네</label><select id="rDong"><option value="">전체</option>'+ks.map(function(k){return '<option value="'+esc(k)+'"'+(dongSel===k?' selected':'')+'>'+esc(k)+' '+n[k]+'</option>'}).join('')+'</select></div></div>'
+   +'<div class="field"><label for="rN">곳 수</label><input type="text" id="rN" inputmode="numeric" value="15"></div><button class="btn primary" data-act="rec">추천해서 오늘 목록에 담기</button>';
+}
 function sheetToday(){
   var arr=today.map(byId).filter(Boolean), cats={}; arr.forEach(function(p){cats[p.cat]=1});
   var h='<h2>오늘 갈 곳 '+arr.length+'곳</h2>';
-  if(!arr.length){sheet(h+'<div class="note">지도에서 핀을 눌러 “오늘 갈 곳에 추가”를 누르면 여기에 모입니다.</div><button class="btn" data-act="close">닫기</button>'); return}
+  if(!arr.length){sheet(h+recBox()+'<div class="note">또는 지도에서 핀을 눌러 “오늘 갈 곳에 추가”를 누르면 여기에 모입니다.</div><button class="btn" data-act="close">닫기</button>'); return}
   h+='<div class="note">“가까운 순 정렬”은 '+(me?'내 위치':'첫 번째 업소')+'에서 시작해 직선거리가 짧은 순서로 정리합니다. 실제 도로 상황과 다를 수 있으니 길찾기로 확인 바랍니다.</div><div class="row"><button class="btn sm primary" data-act="near">가까운 순 정렬</button><button class="btn sm bad" data-act="tclear">모두 비우기</button></div>';
-  h+=arr.map(function(p,i){return '<div class="li"><div class="n"><b>'+(i+1)+'.</b> '+esc(p.name)+badge(p)+'<div class="muted small">'+esc(p.road)+' 근처</div></div><div class="row"><button class="btn sm" data-act="tgo" data-id="'+p.id+'">길찾기</button><button class="btn sm" data-act="tg" data-id="'+p.id+'" data-from="t">빼기</button></div></div>'}).join('');
-  h+='<div class="note"><b>앱(검사동선)으로 보내기</b><br>구분별로 복사한 뒤 앱의 “목록 붙여넣기”에 붙여넣습니다.</div><div class="grid2">'+CKEYS.filter(function(k){return cats[k]}).map(function(k){return '<button class="btn sm" data-act="tcopy" data-k="'+k+'">'+CATS[k].s+' 복사</button>'}).join('')+'</div><button class="btn" data-act="close">닫기</button>';
+  h+=arr.map(function(p,i){return '<div class="li"><div class="n"><b>'+(i+1)+'.</b> '+esc(p.name)+badge(p)+'<div class="muted small">'+esc(p.road)+' 근처'+(p.dong?' · '+esc(p.dong):'')+'</div></div><div class="row"><button class="btn sm" data-act="tgo" data-id="'+p.id+'">길찾기</button><button class="btn sm" data-act="tg" data-id="'+p.id+'" data-from="t">빼기</button></div></div>'}).join('');
+  h+='<div class="note"><b>앱(검사동선)으로 보내기</b><br>목록을 복사하고 앱을 엽니다. 앱의 “검사동선” 탭에서 붙여넣기를 누르면 구분까지 한 번에 등록됩니다.</div><button class="btn primary" data-act="tapp">복사하고 앱 열기</button><button class="btn" data-act="tcopyall">복사만 하기</button>'+recBox()+'<button class="btn" data-act="close">닫기</button>';
   sheet(h);
 }
+function todayLines(){return today.map(byId).filter(Boolean).map(function(p){return p.name+'\t'+p.road+'\t'+CATS[p.cat].s}).join('\n')}
 function copyText(t,ok){
   function fb(){var ta=document.createElement('textarea'); ta.value=t; ta.style.position='fixed'; ta.style.opacity='0'; document.body.appendChild(ta); ta.select(); try{document.execCommand('copy'); toast(ok)}catch(e){toast('복사하지 못했습니다')} document.body.removeChild(ta)}
   try{navigator.clipboard.writeText(t).then(function(){toast(ok)},fb)}catch(e){fb()}
@@ -264,6 +477,7 @@ function copyText(t,ok){
 function sheetMenu(){
   var vis=places.filter(function(p){return p.v});
   sheet('<h2>관리</h2>'
+   +'<div class="note"><b>동네 확인</b> 동네 미확인 '+places.filter(function(p){return !p.dong}).length+'곳</div><button class="btn" data-act="fillD">동네 다시 확인</button>'
    +'<div class="note"><b>방문 완료 반영</b><br>앱에서 방문 처리한 업소명을 한 줄에 하나씩 붙여넣으면 지도에서 숨깁니다.</div><textarea id="vTa" style="min-height:90px" placeholder="업소명&#10;업소명"></textarea><button class="btn" data-act="vPaste">붙여넣은 업소 숨기기</button>'
    +'<div class="note"><b>방문 완료 '+vis.length+'곳</b></div>'+vis.slice(0,40).map(function(p){return '<div class="li"><div class="n">'+esc(p.name)+badge(p)+'</div><button class="btn sm" data-act="unvisit" data-id="'+p.id+'">되돌리기</button></div>'}).join('')+(vis.length>40?'<div class="small muted">…외 '+(vis.length-40)+'곳</div>':'')
    +'<div class="note"><b>저장 설정</b><br>기본은 <b>저장하지 않음</b>입니다(새로고침하면 사라짐). 켜면 업소명(가림)·도로명·좌표가 <b>이 기기 안에만</b> 저장되며 서버로 올라가지 않습니다.</div>'
@@ -271,43 +485,64 @@ function sheetMenu(){
    +'<button class="btn bad" data-act="wipe">저장된 업소 데이터 모두 지우기</button><button class="btn" data-act="close">닫기</button>');
 }
 /* ===== 위치/검색 ===== */
-function locate(){
+function locate(cb){
   if(!navigator.geolocation){toast('이 기기에서는 위치를 사용할 수 없습니다'); return}
   navigator.geolocation.getCurrentPosition(function(pos){
     me={lat:pos.coords.latitude,lng:pos.coords.longitude};
     if(ready){var ll=new kakao.maps.LatLng(me.lat,me.lng); if(meMarker) meMarker.setMap(null); meMarker=new kakao.maps.Marker({position:ll,map:kmap,zIndex:9}); kmap.setCenter(ll); kmap.setLevel(5)}
-    toast('내 위치로 이동했습니다');
-  },function(){toast('위치 사용을 허용해 주세요(설정 > 사파리/크롬 > 위치)')},{enableHighAccuracy:true,timeout:10000});
+    toast('내 위치로 이동했습니다'); if(cb) cb();
+  },function(){toast('위치 사용을 허용해 주세요(설정 > 앱 > 크롬 > 권한 > 위치)')},{enableHighAccuracy:true,timeout:10000});
 }
 function find(){
   var q=$('#q').value.replace(/\s+/g,''); if(!q){redraw(true); return}
   var list=places.filter(function(p){return visible(p)&&(p.name.replace(/\s+/g,'').indexOf(q)>=0||p.road.replace(/\s+/g,'').indexOf(q)>=0)});
-  if(!list.length){toast('일치하는 업소가 없습니다'); return}
-  fitList(list); toast(list.length+'곳 표시');
-  if(list.length===1) sheetPlace(list[0].id);
+  if(list.length) fitList(list);
+  remoteSearch($('#q').value.trim(),list);
 }
 /* ===== 이벤트 ===== */
 var H={
-  add:sheetAdd, today:sheetToday, menu:sheetMenu, me:locate, find:find, close:closeSheet,
+  add:function(){prePos=null; window.__aTxt=''; addTab='paste'; sheetAdd()}, today:sheetToday, menu:sheetMenu, me:function(){locate()}, find:find, close:closeSheet,
   fit:function(){fitList(places.filter(visible))},
   chip:function(b){var k=b.dataset.k; hidden[k]=!hidden[k]; redraw(false)},
   aSample:function(){$('#aTa').value='디엑스 : 광양시 태인4길 20\n대중OO : 광장1길 21\n이에스 : 항만7로 71-58\n조선 : 광영로 22'; aPreview()},
-  aGo:aGo,
+  aGo:aGo, oGo:oGo, xApply:xApply,
+  addTab:function(b){window.__aTxt=($('#aTa')&&$('#aTa').value)||window.__aTxt||''; addTab=b.dataset.t; sheetAdd()},
+  sky:function(){toggleMap('sky')}, traffic:function(){toggleMap('traffic')}, cad:function(){toggleMap('cad')},
+  srGo:function(b){var x=window.__sr[+b.dataset.i]; showTemp(+x.y,+x.x,x.place_name,x.addr,'')},
+  pg:function(b){var p=byId(b.dataset.id); if(!p) return; if(ready){kmap.setCenter(new kakao.maps.LatLng(p.lat,p.lng)); kmap.setLevel(3)} sheetPlace(p.id)},
+  rt:function(b){rtGo(b.dataset.m,+b.dataset.la,+b.dataset.ln)}, rtClear:rtClear, rtSheet:sheetRoute,
+  regTemp:function(){var t=window.__tmp; if(!t) return; prePos={lat:t.lat,lng:t.lng,addr:t.addr,road:t.road||''}; addTab='one'; sheetAdd()},
+  memoSave:function(b){var p=byId(b.dataset.id); if(p){p.memo=$('#pMemo').value.trim(); save(); toast('메모를 저장했습니다')}},
+  tcopyall:function(){copyText(todayLines(),'복사했습니다. 앱의 검사동선 탭에 붙여넣으세요')},
+  tapp:function(){copyText(todayLines(),'복사했습니다. 앱에서 붙여넣기 바랍니다'); window.open(APP_URL,'_blank')},
   tg:function(b){var id=b.dataset.id, i=today.indexOf(id); if(i>=0) today.splice(i,1); else today.push(id); save(); redraw(false); if(b.dataset.from==='t') sheetToday(); else sheetPlace(id)},
   visit:function(b){var p=byId(b.dataset.id); if(p){p.v=true; var i=today.indexOf(p.id); if(i>=0) today.splice(i,1)} save(); closeSheet(); redraw(false); toast('방문 완료 처리')},
   unvisit:function(b){var p=byId(b.dataset.id); if(p) p.v=false; save(); redraw(false); sheetMenu()},
   vPaste:function(){var names=$('#vTa').value.split('\n').map(function(x){return x.replace(/\s+/g,'')}).filter(Boolean), n=0; places.forEach(function(p){if(!p.v&&names.indexOf(p.name.replace(/\s+/g,''))>=0){p.v=true; n++; var i=today.indexOf(p.id); if(i>=0) today.splice(i,1)}}); save(); redraw(false); toast(n+'곳 숨김'); sheetMenu()},
+  dchip:function(b){dongSel=b.dataset.d||''; redraw(true)},
+  rec:function(){
+    var c=$('#rCat').value, d=$('#rDong').value, n=Math.max(1,Math.min(100,parseInt($('#rN').value,10)||15));
+    var cands=places.filter(function(p){return !p.v&&today.indexOf(p.id)<0&&(!c||p.cat===c)&&(!d||dongOf(p)===d)});
+    if(!cands.length){toast('조건에 맞는 업소가 없습니다'); return}
+    var seed=me; if(!seed){var la=0,ln=0; cands.forEach(function(p){la+=p.lat;ln+=p.lng}); var ct={lat:la/cands.length,lng:ln/cands.length}, bd=1e9; cands.forEach(function(p){var x=hav(ct,p); if(x<bd){bd=x;seed=p}}); seed={lat:seed.lat,lng:seed.lng}}
+    cands.sort(function(a,b){return hav(seed,a)-hav(seed,b)});
+    var pick=cands.slice(0,n), old=today.slice(); today=pick.map(function(p){return p.id}).concat(old); sortNear();
+    redraw(false); sheetToday(); toast(pick.length+'곳을 담고 동선을 정리했습니다');
+  },
+  fillD:function(){places.forEach(function(p){if(!p.dong) p.dt=0}); fillDongs()},
   near:function(){sortNear(); sheetToday(); toast('가까운 순으로 정리했습니다')},
   tclear:function(){today=[]; save(); redraw(false); sheetToday()},
   tgo:function(b){var p=byId(b.dataset.id); if(p) sheet('<h2>'+esc(p.name)+badge(p)+'</h2>'+navLinks(p)+'<button class="btn" data-act="today">목록으로</button>')},
   tcopy:function(b){var k=b.dataset.k; copyText(today.map(byId).filter(function(p){return p&&p.cat===k}).map(function(p){return p.name+' : '+p.road}).join('\n'),'복사했습니다. 앱의 목록 붙여넣기에 붙여넣으세요')},
   wipe:function(){places=[]; today=[]; persist=false; save(); redraw(false); closeSheet(); toast('모두 지웠습니다')}
 };
-document.addEventListener('click',function(e){
+document.addEventListener('click',function(e){if(e.target.id==='rinfo'){sheetRoute(); return}
+  
   var b=e.target.closest('[data-act]'); if(b&&H[b.dataset.act]){H[b.dataset.act](b); return}
   if(e.target.id==='sheetw') closeSheet();
 });
 document.addEventListener('input',function(e){if(e.target.id==='aTa') aPreview()});
+document.addEventListener('change',function(e){if(e.target.id==='xFile'&&e.target.files&&e.target.files[0]) readFile(e.target.files[0])});
 document.addEventListener('change',function(e){if(e.target.id==='mPersist'){persist=e.target.checked; save(); toast(persist?'이 기기에 저장합니다':'저장하지 않습니다')}});
 $('#q').addEventListener('keydown',function(e){if(e.key==='Enter') find()});
 /* ===== 시작 ===== */
